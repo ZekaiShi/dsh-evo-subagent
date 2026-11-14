@@ -572,6 +572,9 @@ export function createApply(defineTool) {
         }
       })
       ctx.inject(['settings'], (service) => {
+        // Current hosts derive forms from plugin Config. Only legacy hosts
+        // need the empty namespace; the custom card uses its scoped routes.
+        if (typeof service.settings?.register !== 'function') return
         try {
           const passThrough = (value) => ({ ...(value ?? {}) })
           passThrough.toJSON = () => ({
