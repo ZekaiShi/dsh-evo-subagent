@@ -28,24 +28,26 @@ Independent profiles learn within their own scope without updating the shared pe
 
 ## Install
 
+For the DSH Web profile, run
+
 ```sh
-dsh plugin add dsh-evo-subagent
+dsh plugin --profile web add dsh-evo-subagent
 ```
 
-Requires DeepSeek Harness `^0.2.1-rc.2` and Node.js `>=24.2.0`.
+Supports DSH 0.3.x from `0.3.0-rc.1` and retains support for `^0.2.1-rc.2`. Use the Node.js version required by your host. DSH `0.3.0-rc.2` requires `^24.22.3 || >=26.13.1`.
 
 Previously installed as `evo-subagent`? Remove the old package, then install the new name:
 
 ```sh
-dsh plugin remove evo-subagent
-dsh plugin add dsh-evo-subagent
+dsh plugin --profile web remove evo-subagent
+dsh plugin --profile web add dsh-evo-subagent
 ```
 
 Existing local personas, preferences, role bindings and project experience are reused.
 
 ## Get started
 
-Open DSH's **plugin settings** and select **dsh-evo-subagent**.
+In DSH 0.3, open **Plugins → dsh-evo-subagent**. In DSH 0.2, open **Settings → Plugins → dsh-evo-subagent**.
 
 - **Companion persona:** check **Separate persona for each workspace** to list your workspaces. Expand a project to enable its persona and choose a name, preset and style guidance. Uncheck it to use one shared persona; saved workspace profiles remain available.
 - **Inside a conversation:** open **Persona** beside the input. Choose **Follow workspace settings** or **This conversation only**. New independent conversation profiles start with background learning paused.
@@ -55,15 +57,30 @@ Open DSH's **plugin settings** and select **dsh-evo-subagent**.
 
 Persona changes apply to subsequent replies. General habits have their own sharing controls, so you can share communication preferences while keeping project personas separate.
 
+### Per-role reasoning effort
+
+In **Subagent management**, choose the reasoning effort alongside a role's model. Only efforts advertised by that model are offered. **Automatic** keeps DSH's default/inheritance behavior. Changing the provider or model clears the previous effort override.
+
+In an `agents/` role file, you can also add the optional field before the closing fence:
+
+```yaml
+---
+provider: your-registered-provider
+model: your-registered-model
+reasoning_effort: high
+---
+```
+
+Use an effort supported by your model. Existing files without this field continue to work; unsupported efforts are rejected before starting a child. Execution uses DSH's native subagent service.
+
 ## Your data and control
 
 Profiles stay in the local DSH user directory. Background persona learning sends small conversation excerpts to the selected model and incurs additional usage. You can pause learning, forget preferences or restore a previous style.
 
-## What's new in 1.2
+## What's new in 1.3
 
-- Renamed the package and repository from **evo-subagent** to **dsh-evo-subagent**.
-- Simplified workspace independence to one checkbox with collapsible workspace settings.
-- Simplified conversation choices and aligned preference-update panels with the rest of the interface.
+- Choose a reasoning effort for each role. Give code reviews more time to think and leave routine tasks on **Automatic**.
+- Manage roles and personas from **Plugins → dsh-evo-subagent** in DSH 0.3. Your existing 0.2.1 settings still work.
 
 [Full changelog](CHANGELOG.md) · [Release notes](https://github.com/ZekaiShi/dsh-evo-subagent/releases)
 

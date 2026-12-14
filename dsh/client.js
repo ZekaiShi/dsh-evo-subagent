@@ -1,7 +1,7 @@
 // Browser half of the dsh-evo-subagent plugin: the Evolution settings card.
 //
-// Renders a plugin card in Settings -> Plugins (the settings.plugins.tab
-// slot). The card groups every detected subagent by project workspace, shows
+// Renders a plugin card on the Plugins page. The card groups every
+// detected subagent by project workspace, shows
 // each agent's current routing provider/model, lets you switch the model with a
 // dropdown (writes the binding .md front matter), edits each agent's hidden
 // prefercmd.md / memory.md evolution files, and flips the evolution toggle.
@@ -51,6 +51,8 @@ window.__ModuleLoader__.load({
       projectsHint: 'Each workspace keeps its agents and learned experience separate',
       provider: 'Provider',
       model: 'Routing model',
+      reasoningEffort: 'Reasoning effort',
+      effortAutomatic: 'Automatic',
       modelFixed: 'built-in template (read-only)',
       source: { binding: 'binding', template: 'built-in', both: 'binding + built-in' },
       toggle: 'Learn from tasks',
@@ -101,6 +103,8 @@ window.__ModuleLoader__.load({
       projectsHint: '不同工作区的子代理与经验相互独立',
       provider: '模型提供方',
       model: '路由模型',
+      reasoningEffort: '推理强度',
+      effortAutomatic: '自动',
       modelFixed: '内置模板（只读）',
       source: { binding: '绑定', template: '内置', both: '绑定 + 内置' },
       toggle: '积累任务经验',
@@ -524,15 +528,21 @@ window.__ModuleLoader__.load({
 
         // POST a provider/model route change and keep a local draft of the
         // selection so the two dropdowns stay consistent while saving.
-        var postModel = (projectRoot, agentKey, provider, model) => {
+        var postModel = (projectRoot, agentKey, provider, model, reasoningEffort) => {
           fetch('/evo-subagent/model', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ projectRoot, agentKey, provider, model }),
+            body: JSON.stringify({ projectRoot, agentKey, provider, model, reasoningEffort }),
           })
             .then((r) => r.json().then((body) => (r.ok ? body : Promise.reject(new Error(body.error || '')))))
-            .then(() => load())
-            .catch((error) => noteState[1](noteFrom(error, t.modelFailed)))
+            .then(() => {
+              setRoutes((prev) => { var next = { ...prev }; delete next[projectRoot + '::' + agentKey]; return next })
+              load()
+            })
+            .catch((error) => {
+              setRoutes((prev) => { var next = { ...prev }; delete next[projectRoot + '::' + agentKey]; return next })
+              noteState[1](noteFrom(error, t.modelFailed))
+            })
         }
 
         var changeModel = (projectRoot, agentKey, provider, model) => {
@@ -768,6 +778,8 @@ window.__ModuleLoader__.load({
                 var currentModel = draft.model || agent.model || ''
                 var providerOptions = Object.keys(modelsByProvider)
                 var modelOptions = modelsByProvider[currentProvider] || []
+                var currentEffort = agent.reasoningEffort || ''
+                var effortOptions = agent.reasoningEfforts || []
                 var modelControl = agent.editable
                   ? h(
                       'div',
@@ -778,6 +790,7 @@ window.__ModuleLoader__.load({
                         'select',
                         {
                           value: currentProvider,
+                          disabled: Boolean(routes[id]),
                           onChange: (event) => changeProvider(projectRoot, key, event.target.value, modelsByProvider),
                           style: { ...selectStyles, width: '128px' },
                           'aria-label': t.provider + ' · ' + key,
@@ -790,6 +803,7 @@ window.__ModuleLoader__.load({
                         'select',
                         {
                           value: currentModel,
+                          disabled: Boolean(routes[id]),
                           onChange: (event) => changeModel(projectRoot, key, currentProvider, event.target.value),
                           style: { ...selectStyles, width: '184px' },
                           'aria-label': t.model + ' · ' + key,
@@ -797,6 +811,22 @@ window.__ModuleLoader__.load({
                         modelOptions.length === 0
                           ? h('option', { key: currentModel, style: selectColors }, currentModel)
                           : modelOptions.map((model) => h('option', { key: model, value: model, style: selectColors }, model)),
+                      ),
+                      h('select', {
+                        value: currentEffort,
+                        disabled: Boolean(routes[id]),
+                        onChange: (event) => {
+                          setRoutes((prev) => ({ ...prev, [id]: { provider: currentProvider, model: currentModel } }))
+                          postModel(projectRoot, key, currentProvider, currentModel, event.target.value || null)
+                        },
+                        style: { ...selectStyles, width: '108px' },
+                        'aria-label': t.reasoningEffort + ' · ' + key,
+                        title: t.reasoningEffort,
+                      },
+                        h('option', { value: '', style: selectColors }, t.effortAutomatic),
+                        currentEffort && !effortOptions.some(effort => effort.id === currentEffort)
+                          ? h('option', { value: currentEffort, style: selectColors, disabled: true }, currentEffort) : null,
+                        effortOptions.map(effort => h('option', { key: effort.id, value: effort.id, style: selectColors }, effort.name)),
                       ),
                     )
                   : h(
@@ -1361,12 +1391,13 @@ window.__ModuleLoader__.load({
         available.persona ? react.createElement(CompanionCard) : null,
         available.habits ? react.createElement(HabitsCard) : null,
         available.roles ? react.createElement(RolesCard) : null)
-      ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-        name: 'settings.plugins.tab',
-        id: 'evo-subagent',
-        label: 'dsh-evo-subagent',
-        order: 31,
-      }, Card))
+      // DSH 0.3 moved the tab out of Settings. Slot injection waits for its
+      // owner, so either host can mount the card even after the plugin loads.
+      for (const name of ['plugins.tab', 'settings.plugins.tab']) {
+        ctx.slots.inject(name, () => ctx.slots.register({
+          name, id: 'evo-subagent', label: 'dsh-evo-subagent', order: 31,
+        }, Card))
+      }
       if (available.persona) {
         var ConversationPersona = ConversationPersonaFactory(react, localeRef)
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({ name: 'conversation.input.left', id: 'evo-persona', order: 35 }, ConversationPersona))

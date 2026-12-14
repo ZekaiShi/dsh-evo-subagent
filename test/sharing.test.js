@@ -1,3 +1,4 @@
+import { installSessions, createSession, installTools, executeTool } from '../test-support/host.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,6 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { ScopeProfiles, SharingStore, profileBase } from '../sharing.js'
 import { PersonaStore, personaPath, PERSONA_LIMITS } from '../persona-store.js'
 import { HabitsStore, habitsPath } from '../habits-store.js'
@@ -16,7 +16,6 @@ import * as habits from '../habits.js'
 
 const require = createRequire(import.meta.url), host = createRequire(require.resolve('@deepseek-ai/dsh/package.json'))
 const { SystemPrompt, renderContextSnapshot } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-system-prompt')))
-const { SessionStore } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-session')))
 const { createUserMessage, createAssistantMessage } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-llm')))
 const signal = () => new AbortController().signal
 const setMode = (policy, feature, mode) => policy.set(feature, mode, policy.snapshot(feature).revision)
@@ -28,7 +27,9 @@ async function fixture(t) {
   t.after(() => ctx.fiber.dispose())
   const a = join(home, 'project-a'), b = join(home, 'project-b')
   await mkdir(join(a, 'nested'), { recursive: true }); await mkdir(b)
-  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false }); await ctx.plugin(ToolRuntime); await ctx.plugin(SessionStore)
+  await installSessions(ctx)
+  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
+  await installTools(ctx)
   ctx.provide('workingDirectory', { get: session => directories.get(session?.id) ?? session?.header?.cwd })
   ctx.provide('workspaceRegistry', { list: () => [{ path: a, title: 'Project A' }, { path: b, title: 'Project B' }] })
   const llm = { async resolveModelInfo() { return { reasoning: { efforts: [{ id: 'none' }] } } }, async *stream(options) {
@@ -43,8 +44,8 @@ async function fixture(t) {
   await new Promise(resolve => setImmediate(resolve))
   const profiles = feature => new ScopeProfiles(ctx, home, feature, base => feature === 'persona' ? new PersonaStore(join(base, 'persona')) : new HabitsStore(join(base, 'user-habits.md')))
   const policy = new SharingStore(profileBase(home))
-  function session(id, cwd = a, meta = {}) { return ctx.sessions.create(id, { ...(meta.isSeeded ? { seed: [], inheritedEventCount: 0 } : {}), meta: { cwd, ...meta } }) }
-  const a1 = session('chat-a1'), a2 = session('chat-a2', join(a, 'nested')), b1 = session('chat-b1', b)
+  const session = (id, cwd = a, meta = {}) => createSession(ctx, id, { cwd, ...meta })
+  const a1 = await session('chat-a1'), a2 = await session('chat-a2', join(a, 'nested')), b1 = await session('chat-b1', b)
   async function api(feature, method = 'GET', input, target = '', query = {}) {
     const params = new URLSearchParams({ ...(target ? { target } : {}), ...query }).toString()
     const url = 'http://local/api/evo-subagent/' + feature + (params ? '?' + params : '')
@@ -95,15 +96,15 @@ test('workspace profiles share across nested conversations, isolate projects and
 test('conversation profiles separate main chats and seeded forks, while nested children inherit their root profile', async t => {
   const { policy, profiles, a1, a2, b, session, ctx } = await fixture(t), p = profiles('persona')
   await setMode(policy, 'persona', 'conversation')
-  const child = session('child', b, { parentSession: a1.id, origin: 'subagent', delegationDepth: 1 })
-  const grandchild = session('grandchild', b, { parentSession: child.id, origin: 'subagent', isSeeded: true, delegationDepth: 2 })
-  const mainFork = session('main-fork', undefined, { parentSession: a1.id, isSeeded: true })
+  const child = await session('child', b, { parentSession: a1.id, origin: 'subagent', delegationDepth: 1 })
+  const grandchild = await session('grandchild', b, { parentSession: child.id, origin: 'subagent', isSeeded: true, delegationDepth: 2 })
+  const mainFork = await session('main-fork', undefined, { parentSession: a1.id, isSeeded: true })
   const root = p.current({ session: a1 })
   assert.equal(root.id, p.current({ session: child }).id)
   assert.equal(root.id, p.current({ session: grandchild }).id)
   assert.notEqual(root.id, p.current({ session: a2 }).id)
   assert.notEqual(root.id, p.current({ session: mainFork }).id)
-  const unknown = session('orphan', b, { parentSession: 'unavailable', origin: 'subagent' })
+  const unknown = await session('orphan', b, { parentSession: 'unavailable', origin: 'subagent' })
   assert.equal(p.current({ session: unknown }).store, null)
   const options = p.catalog('conversation')
   assert.equal(options.length, 4)
@@ -166,7 +167,7 @@ test('real prompt and tool services honor independent persona/habits scopes and 
   const quote = 'Please keep routine answers concise.'
   ctx.emit('agent/inbox/claimed', { agent, turn: 1, message: createUserMessage({ content: [{ type: 'text', text: quote }], source: { kind: 'user' } }) })
   directories.set(a1.id, b)
-  const result = await ctx.tools.execute({ name: 'evo_user_habits', callId: 'moved', agent, signal: signal(), arguments: { action: 'propose', category: 'verbosity', context: 'general', text: 'Keep routine answers concise.', evidence: quote } })
+  const result = await executeTool(ctx, { name: 'evo_user_habits', callId: 'moved', agent, signal: signal(), arguments: { action: 'propose', category: 'verbosity', context: 'general', text: 'Keep routine answers concise.', evidence: quote } })
   assert.equal(result.isError, true)
   assert.ok(!(await prompt(a1)).includes('calm tone'))
   assert.equal(new HabitsStore(habitsPath(home)).read().entries.length, 0)

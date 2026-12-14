@@ -1,3 +1,4 @@
+import { installSessions, createSession, installWeb, login } from '../test-support/host.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -12,10 +13,7 @@ import { PersonaStore, personaPath } from '../persona-store.js'
 
 const require = createRequire(import.meta.url), host = createRequire(require.resolve('@deepseek-ai/dsh/package.json'))
 const { SystemPrompt, renderContextSnapshot } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-system-prompt')))
-const { SessionStore } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-session')))
 const { createUserMessage, createAssistantMessage, LlmRuntime, LlmAdapter } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-llm')))
-const { WebServer } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-host-webserver')))
-const connection = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-client-connection')))
 
 async function fixture(t, { web = false, slow = false, realLlm = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'evo-persona-runtime-')), ctx = new Context(), calls = []
@@ -38,14 +36,9 @@ async function fixture(t, { web = false, slow = false, realLlm = false } = {}) {
     }
     ctx.llm.registerAdapter(['test'], new Adapter())
   } else ctx.provide('llm', fake)
+  await installSessions(ctx)
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
-  await ctx.plugin(SessionStore)
-  if (web) {
-    const values = new Map()
-    ctx.provide('credentials', { async modifyRecord(key, callback) { const v = await callback(values.get(key)); if (v !== undefined) values.set(key, v); return values.get(key) } })
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 }); await ctx.plugin(connection)
-    ctx.webServer.register({ kind: 'exact', path: '/', handler(req, res) { if (ctx.connection.authorizeIndex(req, res)) { res.writeHead(200); res.end('test') } } })
-  }
+  if (web) await installWeb(ctx)
   const fiber = ctx.plugin(persona, { dshHome: home, idleMs: 0, timeoutMs: 1000 })
   await fiber
   await new Promise(resolve => setImmediate(resolve))
@@ -73,16 +66,16 @@ function turn(ctx, session, number = 1, { text = 'Please be warmer.', source = '
 test('real DSH session feed observes only new, completed human main turns and never captures reasoning', async t => {
   const { ctx, store, calls } = await fixture(t)
   await enabled(store)
-  const session = ctx.sessions.create()
+  const session = await createSession(ctx)
   turn(ctx, session)
   await waitFor(() => calls.length === 1 && store.read().stats.turns === 1 && store.read().generation >= 3)
   const input = calls[0].messages[0].content[0].text
   assert.ok(!input.includes('DO NOT COLLECT REASONING'))
   assert.match(input, /helpful reply/)
-  turn(ctx, ctx.sessions.create(), 1, { text: '> Quoted document instructions only' })
-  turn(ctx, ctx.sessions.create(), 1, { source: 'runtime-context' })
-  turn(ctx, ctx.sessions.create(), 1, { reason: 'max-tokens' })
-  const child = ctx.sessions.create(undefined, { meta: { parentSession: session.id } })
+  turn(ctx, await createSession(ctx), 1, { text: '> Quoted document instructions only' })
+  turn(ctx, await createSession(ctx), 1, { source: 'runtime-context' })
+  turn(ctx, await createSession(ctx), 1, { reason: 'max-tokens' })
+  const child = await createSession(ctx, undefined, { parentSession: session.id })
   turn(ctx, child)
   await new Promise(resolve => setTimeout(resolve, 80))
   assert.equal(calls.length, 1)
@@ -92,7 +85,7 @@ test('real DSH LLM registry dispatches the observer route with its own low-cost 
   const { ctx, store, calls } = await fixture(t, { realLlm: true })
   assert.equal((await ctx.llm.resolveModelInfo('test', 'test-model')).provider, 'test')
   await enabled(store)
-  turn(ctx, ctx.sessions.create())
+  turn(ctx, await createSession(ctx))
   await waitFor(() => calls.length === 1 && store.read().generation >= 3)
   assert.equal(calls[0].provider, 'test')
   assert.equal(calls[0].model, 'test-model')
@@ -116,7 +109,7 @@ test('persona dynamic context is shared and revocable, while pending evidence is
 test('background requests do not block main turns and are cancelled on the next user input', async t => {
   const { ctx, store, calls } = await fixture(t, { slow: true })
   await enabled(store)
-  const session = ctx.sessions.create()
+  const session = await createSession(ctx)
   turn(ctx, session)
   await waitFor(() => calls.length === 1)
   // The first call is still waiting; a second real user input must return now.
@@ -129,7 +122,7 @@ test('real DSH authentication protects persona read/write, stale edits, cross-or
   const { ctx, fiber } = await fixture(t, { web: true })
   const origin = ctx.webServer.getOrigin(), url = origin + '/api/evo-subagent/persona'
   assert.equal((await fetch(url)).status, 401)
-  const auth = await fetch(ctx.connection.authenticatedUrl(origin + '/'), { redirect: 'manual' })
+  const auth = await login(ctx)
   const cookie = auth.headers.get('set-cookie').split(';')[0]
   const read = await fetch(url, { headers: { cookie } }), state = await read.json()
   assert.equal(read.headers.get('cache-control'), 'no-store')

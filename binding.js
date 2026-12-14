@@ -5,6 +5,7 @@ const AGENT_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const FRONT_MATTER_DELIMITER = '---'
 const PROVIDER_LINE = /^provider:[ \t]*([^\s]+)[ \t]*$/
 const MODEL_LINE = /^model:[ \t]*([^\s]+)[ \t]*$/
+const EFFORT_LINE = /^reasoning_effort:[ \t]*([^\s]+)[ \t]*$/
 
 export function assertAgentKey(agentKey) {
   if (typeof agentKey !== 'string' || !AGENT_KEY.test(agentKey)) {
@@ -15,7 +16,7 @@ export function assertAgentKey(agentKey) {
 
 export function parseBindingHeader(text, filename = '<binding>') {
   if (typeof text !== 'string') throw new TypeError('evo-subagent: binding content must be text')
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/, 5)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/, 6)
   if (lines[0] !== FRONT_MATTER_DELIMITER) {
     throw new Error(`${filename}: line 1 must be exactly "---"`)
   }
@@ -27,10 +28,14 @@ export function parseBindingHeader(text, filename = '<binding>') {
   if (model === undefined) {
     throw new Error(`${filename}: line 3 must be exactly "model: <registered-model-id>"`)
   }
-  if (lines[3] !== FRONT_MATTER_DELIMITER) {
-    throw new Error(`${filename}: line 4 must be exactly "---"`)
+  const reasoningEffort = lines[3] === FRONT_MATTER_DELIMITER ? undefined : EFFORT_LINE.exec(lines[3] ?? '')?.[1]
+  if (lines[3] !== FRONT_MATTER_DELIMITER && reasoningEffort === undefined) {
+    throw new Error(`${filename}: line 4 must be exactly "---" or "reasoning_effort: <supported-effort-id>"`)
   }
-  return Object.freeze({ provider, model })
+  if (reasoningEffort !== undefined && lines[4] !== FRONT_MATTER_DELIMITER) {
+    throw new Error(`${filename}: line 5 must be exactly "---"`)
+  }
+  return Object.freeze({ provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) })
 }
 
 export async function loadBinding(bindingsDir, agentKey) {
@@ -47,7 +52,7 @@ export async function loadBinding(bindingsDir, agentKey) {
 }
 
 /**
- * Rewrite the `provider:` and/or `model:` lines in a binding file's 4-line
+ * Rewrite routing fields in a binding file's fenced
  * front matter and return the new header. Preserves everything after the
  * front matter untouched, so the settings card can switch an agent's routing
  * by editing the same file a developer would edit by hand.
@@ -56,32 +61,33 @@ export async function loadBinding(bindingsDir, agentKey) {
  * @param {string} model - new model id
  * @param {string} [provider] - new provider id (optional; keeps the current
  *   provider line when omitted)
- * @returns {Promise<{provider: string, model: string}>}
+ * @param {string|null} [reasoningEffort] - explicit effort; null clears it,
+ *   omission preserves it only when the model route is unchanged
+ * @returns {Promise<{provider: string, model: string, reasoningEffort?: string}>}
  */
-export async function setBindingModel(filename, model, provider) {
-  if (typeof model !== 'string' || model.length === 0) {
+export async function setBindingModel(filename, model, provider, reasoningEffort) {
+  if (typeof model !== 'string' || !/^\S+$/.test(model)) {
     throw new TypeError('evo-subagent: model must be a non-empty string')
   }
-  if (provider !== undefined && (typeof provider !== 'string' || provider.length === 0)) {
+  if (provider !== undefined && (typeof provider !== 'string' || !/^\S+$/.test(provider))) {
     throw new TypeError('evo-subagent: provider must be a non-empty string when given')
   }
   const text = await readFile(filename, 'utf8')
-  const body = text.replace(/^\uFEFF/, '')
-  const lines = body.split(/\r?\n/)
-  if (lines[0] !== FRONT_MATTER_DELIMITER) {
-    throw new Error(`${filename}: line 1 must be exactly "---"`)
+  const previous = parseBindingHeader(text, filename)
+  const nextProvider = provider ?? previous.provider
+  const routeChanged = nextProvider !== previous.provider || model !== previous.model
+  // null explicitly clears the override; an omitted value preserves it only
+  // when staying on the same model. Never carry an effort to a different model.
+  const effort = reasoningEffort === undefined ? (routeChanged ? undefined : previous.reasoningEffort) : reasoningEffort ?? undefined
+  if (effort !== undefined && (typeof effort !== 'string' || !/^\S+$/.test(effort))) {
+    throw new TypeError('evo-subagent: reasoning_effort must be a non-empty effort id')
   }
-  if (!PROVIDER_LINE.exec(lines[1] ?? '')) {
-    throw new Error(`${filename}: line 2 must be exactly "provider: <registered-provider-id>"`)
-  }
-  if (!MODEL_LINE.exec(lines[2] ?? '')) {
-    throw new Error(`${filename}: line 3 must be exactly "model: <registered-model-id>"`)
-  }
-  if (provider !== undefined) lines[1] = `provider: ${provider}`
-  lines[2] = `model: ${model}`
-  const updated = lines.join('\n')
+  const ending = text.includes('\r\n') ? '\r\n' : '\n'
+  const header = ['---', `provider: ${nextProvider}`, `model: ${model}`, ...(effort === undefined ? [] : [`reasoning_effort: ${effort}`]), '---'].join(ending)
+  const updated = text.replace(/(^\uFEFF?)---\r?\n[^\n]*\n[^\n]*\n(?:reasoning_effort:[^\n]*\n)?---/, (_match, bom) => bom + header)
+  const parsed = parseBindingHeader(updated, filename)
   await writeFile(filename, updated, 'utf8')
-  return parseBindingHeader(updated, filename)
+  return parsed
 }
 
 /**
@@ -105,12 +111,11 @@ export async function loadTemplate(templatesDir, agentKey) {
     throw new Error(`evo-subagent: failed to read built-in template ${filename}`, { cause: error })
   }
   const header = parseBindingHeader(text, filename)
-  // Body = everything after the 4-line front matter (--- / provider / model / ---).
-  const rolePrompt = text.replace(/^\uFEFF/, '').split(/\r?\n/).slice(4).join('\n').trim()
+  const rolePrompt = text.replace(/^\uFEFF/, '').split(/\r?\n/).slice(header.reasoningEffort === undefined ? 4 : 5).join('\n').trim()
   return { ...header, filename, rolePrompt }
 }
 
-export async function assertRegisteredModel(llm, binding) {
+export async function assertRegisteredModel(llm, binding, signal) {
   const providers = llm.listProviders()
   if (!providers.some(entry => entry.id === binding.provider)) {
     throw new Error(
@@ -124,5 +129,12 @@ export async function assertRegisteredModel(llm, binding) {
       + `${JSON.stringify(binding.provider)} in ${binding.filename}`,
     )
   }
-  return Object.freeze({ provider: binding.provider, model: binding.model })
+  if (binding.reasoningEffort !== undefined) {
+    const info = await llm.resolveModelInfo(binding.provider, binding.model, signal)
+    if (!info.reasoning?.efforts?.some(effort => effort.id === binding.reasoningEffort)) {
+      throw new Error(`evo-subagent: reasoning_effort ${JSON.stringify(binding.reasoningEffort)} is not supported by ${binding.provider}/${binding.model}`)
+    }
+  }
+  return Object.freeze({ provider: binding.provider, model: binding.model,
+    ...(binding.reasoningEffort === undefined ? {} : { reasoningEffort: binding.reasoningEffort }) })
 }

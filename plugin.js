@@ -96,7 +96,14 @@ function registerEvolutionWeb(webServer, { bindingsDir, templatesDir, evolutionD
   /** Read provider/model for an agent from its binding (or template) file. */
   const routeInfo = async (dir, agentKey) => {
     const binding = await loadBinding(dir, agentKey)
-    if (binding !== undefined) return { provider: binding.provider, model: binding.model, editable: true }
+    if (binding !== undefined) {
+      let reasoningEfforts = []
+      try {
+        const info = await llm?.resolveModelInfo(binding.provider, binding.model)
+        reasoningEfforts = (info?.reasoning?.efforts ?? []).map(effort => ({ id: effort.id, name: effort.name ?? effort.id }))
+      } catch { /* Keep routing editable when model metadata is unavailable. */ }
+      return { provider: binding.provider, model: binding.model, reasoningEffort: binding.reasoningEffort, reasoningEfforts, editable: true }
+    }
     const template = await loadTemplate(templatesDir, agentKey)
     if (template !== undefined) return { provider: template.provider, model: template.model, editable: false }
     return { provider: undefined, model: undefined, editable: false }
@@ -207,6 +214,8 @@ function registerEvolutionWeb(webServer, { bindingsDir, templatesDir, evolutionD
               source: agent.source,
               provider: info.provider,
               model: info.model,
+              reasoningEffort: info.reasoningEffort,
+              reasoningEfforts: info.reasoningEfforts,
               editable: info.editable,
             })
           }
@@ -324,8 +333,14 @@ function registerEvolutionWeb(webServer, { bindingsDir, templatesDir, evolutionD
         if (provider !== undefined && provider.length === 0) throw new Error('provider must be non-empty when given')
         const projectRoot = await findProjectRoot(String(body.projectRoot ?? process.cwd()))
         const filename = join(projectRoot, 'agents', `${key}.md`)
-        const updated = await setBindingModel(filename, model, provider)
-        sendJson(res, 200, { ok: true, provider: updated.provider, model: updated.model })
+        const reasoningEffort = body.reasoningEffort
+        if (reasoningEffort !== undefined && reasoningEffort !== null) {
+          if (typeof reasoningEffort !== 'string' || !/^\S+$/.test(reasoningEffort)) throw new Error('reasoningEffort must be a non-empty effort id or null')
+          const current = await loadBinding(join(projectRoot, 'agents'), key)
+          await assertRegisteredModel(llm, { provider: provider ?? current?.provider, model, reasoningEffort, filename })
+        }
+        const updated = await setBindingModel(filename, model, provider, reasoningEffort)
+        sendJson(res, 200, { ok: true, ...updated })
       } catch (cause) {
         sendJson(res, 500, error(cause))
       }
@@ -677,7 +692,7 @@ export function createApply(defineTool) {
           : (bundledTemplate === undefined ? undefined : await loadTemplate(effBindingsDir, agentKey))
         const route = binding ?? bundledTemplate
         // Missing routes preserve native parent-model inheritance.
-        const agentOptions = route === undefined ? undefined : await assertRegisteredModel(ctx.llm, route)
+        const agentOptions = route === undefined ? undefined : await assertRegisteredModel(ctx.llm, route, exec.signal)
         // A bundled template or its workspace copy supplies its role prompt,
         // so the caller may omit `prompt`. An explicit prompt still wins.
         const prompt = args.prompt ?? ''
@@ -696,10 +711,13 @@ export function createApply(defineTool) {
 
         exec.signal.throwIfAborted()
         const background = args.run_in_background !== false
+        // The tree-aware DSH runtime takes activation fields at the top level.
+        // Choose the contract before dispatch: retrying could spawn two children.
+        const activation = typeof ctx.subagents.rootOf === 'function' ? request : { request }
         const started = await ctx.subagents.startActivation({
           provider,
           label: description,
-          request,
+          ...activation,
           signal: exec.signal,
           delivery: background ? 'parent' : 'caller',
         })

@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 1.3.0 — 2026-12-14
+
+### English
+
+- Added DSH 0.3 support for foreground and background subagents. Open **Plugins → dsh-evo-subagent** to manage roles and personas. Existing 0.2.1 configurations still work.
+- Choose a reasoning effort for each role in **Subagent management** or set `reasoning_effort` in the role file. Switching models resets the choice to **Automatic**.
+
+### 简体中文
+
+- 适配 DSH 0.3 的前台和后台子代理。可在**插件 → dsh-evo-subagent** 管理角色与人格，原有 0.2.1 配置继续可用。
+- 可在**子代理管理**中为每个角色选择推理强度，也可在角色文件中设置 `reasoning_effort`。更换模型后恢复为**自动**。
+
 ## 1.2.0 — 2026-10-24
 
 ### English

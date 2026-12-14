@@ -1,3 +1,4 @@
+import { installSessions, installTools, executeTool, installWeb, login } from '../test-support/host.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,36 +8,22 @@ import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import * as habits from '../habits.js'
 import { HabitsStore, habitsPath } from '../habits-store.js'
 
 const require = createRequire(import.meta.url)
 const host = createRequire(require.resolve('@deepseek-ai/dsh/package.json'))
 const { SystemPrompt, renderContextSnapshot } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-system-prompt')))
-const connectionPlugin = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-client-connection')))
-const { WebServer } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-host-webserver')))
 
 async function fixture(t, web = false) {
   const home = await mkdtemp(join(tmpdir(), 'evo-habits-runtime-'))
   const store = new HabitsStore(habitsPath(home))
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
+  await installSessions(ctx)
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
-  await ctx.plugin(ToolRuntime)
-  if (web) {
-    const records = new Map()
-    ctx.provide('credentials', { async modifyRecord(key, callback) {
-      const result = await callback(records.get(key))
-      if (result !== undefined) records.set(key, result)
-      return records.get(key)
-    } })
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-    await ctx.plugin(connectionPlugin)
-    ctx.webServer.register({ kind: 'exact', path: '/', handler(req, res) {
-      if (ctx.connection.authorizeIndex(req, res)) { res.writeHead(200); res.end('test index') }
-    } })
-  }
+  await installTools(ctx)
+  if (web) await installWeb(ctx)
   const fiber = ctx.plugin(habits, { dshHome: home })
   await fiber
   await new Promise(resolve => setImmediate(resolve))
@@ -63,12 +50,12 @@ test('real tool runtime validates a proposal while leaving approval to the user'
   await store.manage({ action: 'configure', revision: store.read().revision, enabled: true })
   const agent = { ctx, id: 'parent', session: { header: {}, append() {} }, options: {}, status: 'running' }
   ctx.emit('agent/inbox/claimed', { agent, message: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Please keep routine answers concise.' }] }, turn: 1 })
-  const result = await ctx.tools.execute({ name: 'evo_user_habits', callId: 'habits-test', agent, signal: new AbortController().signal,
+  const result = await executeTool(ctx, { name: 'evo_user_habits', callId: 'habits-test', agent, signal: new AbortController().signal,
     arguments: { action: 'propose', category: 'verbosity', text: 'Keep routine answers concise.', evidence: 'Please keep routine answers concise.' } })
   assert.equal(result.isError, false, JSON.stringify(result))
   assert.equal(result.value.status, 'pending')
   assert.equal(store.read().entries[0].status, 'pending')
-  const invalid = await ctx.tools.execute({ name: 'evo_user_habits', callId: 'habits-test-2', agent, signal: new AbortController().signal,
+  const invalid = await executeTool(ctx, { name: 'evo_user_habits', callId: 'habits-test-2', agent, signal: new AbortController().signal,
     arguments: { action: 'approve', id: result.value.id } })
   assert.equal(invalid.isError, true)
 })
@@ -78,7 +65,7 @@ test('real DSH HTTP bridge requires authentication and rejects cross-origin acce
   const origin = ctx.webServer.getOrigin()
   const url = origin + '/api/evo-subagent/habits'
   assert.equal((await fetch(url)).status, 401)
-  const auth = await fetch(ctx.connection.authenticatedUrl(origin + '/'), { redirect: 'manual' })
+  const auth = await login(ctx)
   assert.equal(auth.status, 303)
   const cookie = auth.headers.get('set-cookie').split(';')[0]
   const read = await fetch(url, { headers: { cookie } })
@@ -99,7 +86,7 @@ test('the habits plugin independently unregisters its global tool, context and H
   assert.ok(ctx.userHabits)
   await fiber.dispose()
   assert.equal(ctx.userHabits, undefined)
-  const result = await ctx.tools.execute({ name: 'evo_user_habits', callId: 'removed', agent: { ctx }, signal: new AbortController().signal, arguments: { action: 'read' } })
+  const result = await executeTool(ctx, { name: 'evo_user_habits', callId: 'removed', agent: { ctx }, signal: new AbortController().signal, arguments: { action: 'read' } })
   assert.equal(result.isError, true)
 })
 

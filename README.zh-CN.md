@@ -28,24 +28,26 @@
 
 ## 安装
 
+使用 DSH Web 时，运行以下命令。
+
 ```sh
-dsh plugin add dsh-evo-subagent
+dsh plugin --profile web add dsh-evo-subagent
 ```
 
-需要 DeepSeek Harness `^0.2.1-rc.2` 和 Node.js `>=24.2.0`。
+支持 DSH 0.3 系列（从 `0.3.0-rc.1` 起），保留对 `^0.2.1-rc.2` 的兼容。Node.js 版本跟随宿主要求，DSH `0.3.0-rc.2` 需要 `^24.22.3 || >=26.13.1`。
 
 如果之前安装的是 `evo-subagent`，先移除旧包，再安装新名称：
 
 ```sh
-dsh plugin remove evo-subagent
-dsh plugin add dsh-evo-subagent
+dsh plugin --profile web remove evo-subagent
+dsh plugin --profile web add dsh-evo-subagent
 ```
 
 原有人格、偏好、角色绑定和项目经验会继续复用。
 
 ## 开始使用
 
-打开 DSH 的**插件设置**，进入 **dsh-evo-subagent**。
+在 DSH 0.3 中打开**插件 → dsh-evo-subagent**。在 DSH 0.2 中打开**设置 → 插件 → dsh-evo-subagent**。
 
 - **陪伴人格：** 勾选**每个工作区独立**，直接列出工作区；展开项目，即可启用该人格、设置名称、预设和风格要求。取消勾选后使用共享人格，原有工作区档案保留。
 - **对话人格：** 在输入框旁打开**人格**，选择**跟随工作区**或**仅此对话独立**。新建独立对话档案默认暂停后台学习。
@@ -55,15 +57,30 @@ dsh plugin add dsh-evo-subagent
 
 人格设置保存后，后续回复即可采用。通用习惯有自己的共享范围，可以跨项目共享交流偏好，同时让各工作区保持独立人格。
 
+### 按角色设置推理强度
+
+在**子代理管理**中，可在模型旁选择推理强度，选项来自该模型实际支持的档位。选择**自动**时沿用 DSH 的默认或继承行为。更换提供方或模型会清除原来的强度覆盖。
+
+也可以在 `agents/` 下角色文件的头部加入可选字段：
+
+```yaml
+---
+provider: your-registered-provider
+model: your-registered-model
+reasoning_effort: high
+---
+```
+
+请填写所选模型支持的档位。旧文件不必修改；不支持的强度会在启动子代理前被拒绝。子代理执行仍由 DSH 官方服务负责。
+
 ## 数据与控制
 
 档案保存在本机 DSH 用户目录。开启人格学习后，少量对话摘录会发送给所选模型进行后台整理，并产生额外模型用量。可以随时暂停学习、忘记偏好或恢复上次风格。
 
-## 1.2 更新了什么
+## 1.3 更新了什么
 
-- 包名与 GitHub 仓库正式从 **evo-subagent** 更名为 **dsh-evo-subagent**。
-- 工作区独立简化为一个勾选项，下方按工作区折叠管理。
-- 简化对话人格选择，统一通用偏好更新面板的布局与动画。
+- 每个角色都能单独选择推理强度。代码审查可以用高强度，日常任务可以保留**自动**。
+- DSH 0.3 可从**插件 → dsh-evo-subagent** 管理角色与人格，原有 0.2.1 配置继续可用。
 
 [完整更新日志](CHANGELOG.md) · [版本发布说明](https://github.com/ZekaiShi/dsh-evo-subagent/releases)
 
