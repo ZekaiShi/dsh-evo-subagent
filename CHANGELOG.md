@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 1.3.1 — 2026-12-24
+
+### English
+
+- Added support for DSH 0.4 multi-directory workspaces. Manage roles and main agents in the main and attached directories.
+- Use the conversation's DSH workspace for workspace-scoped personas and preferences.
+
+### 简体中文
+
+- 适配 DSH 0.4 多目录工作区，主目录和附加目录都可以管理角色和主代理。
+- 工作区人格和偏好跟随对话在 DSH 中的工作区归属。
+
 ## 1.3.0 — 2026-12-14
 
 ### English

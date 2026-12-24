@@ -1,8 +1,46 @@
 import { readdir, access, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 /** Markers that identify a directory as a project root. */
 export const PROJECT_ROOT_MARKERS = ['.git', 'AGENTS.md']
+
+function absoluteDirectory(path) {
+  return typeof path === 'string' && isAbsolute(path) ? resolve(path) : undefined
+}
+
+export function workspaceMainDirectory(registry, workspace) {
+  if (workspace?.defaultEnvironmentId !== undefined && registry?.environments) {
+    try {
+      return absoluteDirectory(registry.environments.mainDirectory(workspace.defaultEnvironmentId))
+    } catch {
+      return undefined
+    }
+  }
+  return absoluteDirectory(workspace?.path)
+}
+
+// Settings use all registered directories. Profile scopes use the main directory.
+export function listWorkspaceDirectories(registry, { includeAdditional = false } = {}) {
+  if (typeof registry?.list !== 'function') return []
+  const directories = new Map()
+  const key = path => process.platform === 'win32' ? path.toLowerCase() : path
+  for (const workspace of registry.list()) {
+    const main = workspaceMainDirectory(registry, workspace)
+    if (main === undefined) continue
+    const title = workspace.title || basename(main)
+    directories.set(key(main), { path: main, title })
+    if (!includeAdditional || workspace.defaultEnvironmentId === undefined) continue
+    const environment = registry.environments?.get(workspace.defaultEnvironmentId)
+    for (const resource of environment?.resources ?? []) {
+      if (resource.kind !== 'dir') continue
+      const path = absoluteDirectory(resource.path)
+      if (path && !directories.has(key(path))) {
+        directories.set(key(path), { path, title: title + ' · ' + basename(path) })
+      }
+    }
+  }
+  return [...directories.values()]
+}
 
 export async function hasDir(dir) {
   try {

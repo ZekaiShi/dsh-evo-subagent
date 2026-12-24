@@ -31,7 +31,8 @@ async function fixture(t) {
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
   await installTools(ctx)
   ctx.provide('workingDirectory', { get: session => directories.get(session?.id) ?? session?.header?.cwd })
-  ctx.provide('workspaceRegistry', { list: () => [{ path: a, title: 'Project A' }, { path: b, title: 'Project B' }] })
+  const workspaceRegistry = { list: () => [{ path: a, title: 'Project A' }, { path: b, title: 'Project B' }] }
+  ctx.provide('workspaceRegistry', workspaceRegistry)
   const llm = { async resolveModelInfo() { return { reasoning: { efforts: [{ id: 'none' }] } } }, async *stream(options) {
     calls.push(options)
     const nonce = /<<<!EVO:v1:([a-f0-9-]+):BEGIN!>>>/.exec(options.system)[1]
@@ -52,7 +53,7 @@ async function fixture(t) {
     const response = await routes.get('/api/evo-subagent/' + feature)(new Request(url, { method, ...(input ? { body: JSON.stringify(input) } : {}) }))
     return { status: response.status, body: await response.json() }
   }
-  return { home, ctx, policy, profiles, directories, a, b, a1, a2, b1, session, llm, calls, api }
+  return { home, ctx, policy, profiles, directories, workspaceRegistry, a, b, a1, a2, b1, session, llm, calls, api }
 }
 
 test('scope reads are side-effect free; feature policies and stale-edit stamps are independent', async t => {
@@ -91,6 +92,37 @@ test('workspace profiles share across nested conversations, isolate projects and
   assert.equal(p.current().store.read().config.preset, 'playful')
   await setMode(policy, 'persona', 'workspace')
   assert.equal(p.current({ session: a1 }).store.read().config.preset, 'calm')
+})
+
+test('0.4 workspace ownership preserves existing profiles and shares them across attached directories', async t => {
+  const { policy, profiles, directories, workspaceRegistry, a, b, a1, a2, b1, api } = await fixture(t)
+  const persona = profiles('persona'), habits = profiles('habits')
+  await setMode(policy, 'persona', 'workspace')
+  await setMode(policy, 'habits', 'workspace')
+  const savedPersona = persona.current({ session: a1 })
+  const savedHabits = habits.current({ session: a1 })
+  await configure(savedPersona.store, { enabled: true, preset: 'calm' })
+  await configure(savedHabits.store, { enabled: true })
+  const projectA = { title: 'Project A', defaultEnvironmentId: 'env-a' }
+  const projectB = { title: 'Project B', defaultEnvironmentId: 'env-b' }
+  workspaceRegistry.list = () => [projectA, projectB]
+  workspaceRegistry.environments = { mainDirectory: id => id === 'env-a' ? a : b }
+  workspaceRegistry.resolveBySession = id => {
+    if (id === a1.id || id === a2.id) return projectA
+    if (id === b1.id) return projectB
+  }
+  // A shared local directory can also be the main directory of a different workspace.
+  directories.set(a2.id, b)
+  assert.equal(persona.current({ session: a2 }).id, savedPersona.id)
+  assert.equal(persona.current({ session: a2 }).store.read().config.preset, 'calm')
+  assert.equal(habits.current({ session: a2 }).id, savedHabits.id)
+  assert.equal(habits.current({ session: a2 }).store.read().enabled, true)
+  assert.notEqual(persona.current({ session: b1 }).id, savedPersona.id)
+  assert.equal(persona.current({ session: b1 }).store.read().config.enabled, false)
+  assert.deepEqual(persona.catalog('workspace').map(item => item.label), ['Project A', 'Project B'])
+  const response = await api('persona', 'GET', undefined, '', { session: a2.id })
+  assert.equal(response.status, 200)
+  assert.equal(response.body.context.workspaceId, savedPersona.id)
 })
 
 test('conversation profiles separate main chats and seeded forks, while nested children inherit their root profile', async t => {

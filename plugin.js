@@ -17,7 +17,7 @@ import {
   readMainAgentConfig,
   setMainAgentConfig,
 } from './evolution.js'
-import { resolveSessionScope, detectProjectsIn, findProjectRoot, hasDir } from './scope.js'
+import { resolveSessionScope, detectProjectsIn, findProjectRoot, hasDir, listWorkspaceDirectories } from './scope.js'
 import { ensureWorkspaceProvisioned } from './evolution.js'
 import { registerBundledSkills } from './skills.js'
 
@@ -72,18 +72,17 @@ function registerEvolutionWeb(webServer, { bindingsDir, templatesDir, evolutionD
 
   const projectsBaseDir = () => runtime.projectsBaseDir
 
-  const allowedWorkspaceRoots = () => {
-    const registry = runtime.workspaceRegistry
-    if (registry !== undefined && typeof registry.list === 'function') {
-      try {
-        const roots = registry.list()
-          .map((workspace) => workspace?.path)
-          .filter((value) => typeof value === 'string' && value.length > 0)
-        if (roots.length > 0) return roots
-      } catch {
-        // Fall through to the configured directory.
-      }
+  const registeredWorkspaces = () => {
+    try {
+      return listWorkspaceDirectories(runtime.workspaceRegistry, { includeAdditional: true })
+    } catch {
+      return []
     }
+  }
+
+  const allowedWorkspaceRoots = () => {
+    const workspaces = registeredWorkspaces()
+    if (workspaces.length > 0) return workspaces.map(workspace => workspace.path)
     const manual = projectsBaseDir()
     return typeof manual === 'string' && manual.length > 0 ? [manual] : []
   }
@@ -129,25 +128,11 @@ function registerEvolutionWeb(webServer, { bindingsDir, templatesDir, evolutionD
     path: '/evo-subagent/projects',
     handler: async (req, res) => {
       try {
-        // Universal scan source: the profile's registered workspaces
-        // (ctx.workspaceRegistry - the same list the web GUI groups sessions
-        // by). Works on any machine with zero configuration. Strictly the
-        // workspace's own `agents/` folder - no recursion into
-        // subdirectories. The configured scan dir is only a fallback for
-        // profiles with no registered workspaces.
+        // Each registered directory owns its own agents/ folder. The manual
+        // path is a fallback when the profile has no registered directories.
         let baseDirs = []
         let scanSource = 'none'
-        let workspaces = []
-        const registry = runtime.workspaceRegistry
-        if (registry !== undefined && typeof registry.list === 'function') {
-          try {
-            workspaces = registry.list()
-              .map((workspace) => ({ path: workspace?.path, title: workspace?.title }))
-              .filter((workspace) => typeof workspace.path === 'string' && workspace.path.length > 0)
-          } catch {
-            workspaces = []
-          }
-        }
+        const workspaces = registeredWorkspaces()
         if (workspaces.length > 0) {
           baseDirs = workspaces.map((workspace) => workspace.path)
           scanSource = 'workspaces'

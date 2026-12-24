@@ -80,7 +80,7 @@ async function runtime(t, { pending = false } = {}) {
 }
 
 test('DSH compatibility gate admits 0.2.1 and 0.3+ hosts within major version zero', () => {
-  for (const version of ['0.2.1-rc.2', '0.2.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1', '0.4.0']) {
+  for (const version of ['0.2.1-rc.2', '0.2.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1', '0.4.0-alpha.1', '0.4.0']) {
     assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, version)
   }
   assert.ok(evaluatePluginCompatibility(manifest, {}, '0.1.5-rc.3'))
@@ -174,6 +174,41 @@ test('settings routes serve workspace models and save evolution through the real
   const loaded = await post('evolution/read', { projectRoot: h.directory, agentKey: 'reviewer' })
   assert.equal(loaded.status, 200)
   assert.match((await loaded.json()).memory, /verified on rc.2/)
+})
+
+test('0.4 workspace directories are listed and can receive a role template or main-agent binding', async t => {
+  const h = await runtime(t)
+  const extra = join(h.directory, 'extra')
+  await mkdir(extra)
+  await writeFile(join(extra, 'AGENTS.md'), '# Extra project\n')
+  h.ctx.provide('workspaceRegistry', {
+    list: () => [{ defaultEnvironmentId: 'env-test', title: 'Test workspace' }],
+    environments: {
+      mainDirectory: () => h.directory,
+      get: () => ({ resources: [h.directory, extra].map(path => ({ kind: 'dir', path })) }),
+    },
+  })
+  await installWeb(h.ctx)
+  const origin = h.ctx.webServer.getOrigin()
+  const auth = await login(h.ctx)
+  const cookie = auth.headers.get('set-cookie').split(';')[0]
+  const response = await fetch(origin + '/evo-subagent/projects', { headers: { cookie } })
+  assert.equal(response.status, 200)
+  const summary = await response.json()
+  assert.equal(summary.scope.scanSource, 'workspaces')
+  assert.deepEqual(summary.projects.map(project => project.projectRoot), [h.directory, extra])
+  const post = (route, body) => fetch(origin + '/evo-subagent/' + route, {
+    method: 'POST',
+    headers: { origin, cookie, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const added = await post('template/add', { projectRoot: extra, agentKey: 'code-reviewer' })
+  assert.equal(added.status, 200)
+  assert.match(await readFile(join(extra, 'agents', 'code-reviewer.md'), 'utf8'), /provider:/)
+  const bound = await post('main-agent', { projectRoot: extra, filename: 'AGENTS.md' })
+  assert.equal(bound.status, 200)
+  const unregistered = await post('template/add', { projectRoot: join(extra, 'unregistered'), agentKey: 'code-reviewer' })
+  assert.match((await unregistered.json()).error, /not a registered workspace/)
 })
 
 for (const tab of ['plugins.tab', 'settings.plugins.tab']) {

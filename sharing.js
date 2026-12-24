@@ -4,6 +4,7 @@ import { dirname, basename, join, resolve, sep } from 'node:path'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { listWorkspaceDirectories, workspaceMainDirectory } from './scope.js'
 
 export const SHARING_MODES = Object.freeze(['global', 'workspace', 'conversation'])
 export const BILI_PROMPT_START = '<!-- evo-subagent:bili:v1:start -->'
@@ -162,9 +163,22 @@ export class ScopeProfiles {
     return canonical(value ?? session?.header?.cwd)
   }
   registered() {
-    try { return (this.services.workspaceRegistry?.list() ?? []).filter(w => typeof w.path === 'string' && w.path).map(w => ({ path: canonical(w.path), label: w.title || basename(w.path) })).filter(w => w.path) } catch { return [] }
+    try {
+      return listWorkspaceDirectories(this.services.workspaceRegistry)
+        .map(workspace => ({ path: canonical(workspace.path), label: workspace.title }))
+    } catch {
+      return []
+    }
   }
   workspace(session) {
+    const registry = this.services.workspaceRegistry
+    if (session?.id && registry?.environments && typeof registry.resolveBySession === 'function') {
+      const owner = registry.resolveBySession(session.id)
+      if (owner) {
+        const path = canonical(workspaceMainDirectory(registry, owner))
+        return path ? { path, label: owner.title || basename(path) } : undefined
+      }
+    }
     const cwd = this.cwd(session)
     if (!cwd) return undefined
     const candidates = this.registered().filter(w => inside(cwd, w.path)).sort((a, b) => b.path.length - a.path.length)

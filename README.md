@@ -34,7 +34,7 @@ For the DSH Web profile, run
 dsh plugin --profile web add dsh-evo-subagent
 ```
 
-Supports DSH 0.3.x from `0.3.0-rc.1` and retains support for `^0.2.1-rc.2`. Use the Node.js version required by your host. DSH `0.3.0-rc.2` requires `^24.22.3 || >=26.13.1`.
+Supports DSH 0.3.x from `0.3.0-rc.1`, DSH `0.4.0-alpha.1`, and `^0.2.1-rc.2`. Use the Node.js version required by your host.
 
 Previously installed as `evo-subagent`? Remove the old package, then install the new name:
 
@@ -47,7 +47,7 @@ Existing local personas, preferences, role bindings and project experience are r
 
 ## Get started
 
-In DSH 0.3, open **Plugins → dsh-evo-subagent**. In DSH 0.2, open **Settings → Plugins → dsh-evo-subagent**.
+In DSH 0.3 and 0.4, open **Plugins → dsh-evo-subagent**. In DSH 0.2, open **Settings → Plugins → dsh-evo-subagent**.
 
 - **Companion persona:** check **Separate persona for each workspace** to list your workspaces. Expand a project to enable its persona and choose a name, preset and style guidance. Uncheck it to use one shared persona; saved workspace profiles remain available.
 - **Inside a conversation:** open **Persona** beside the input. Choose **Follow workspace settings** or **This conversation only**. New independent conversation profiles start with background learning paused.
@@ -77,10 +77,10 @@ Use an effort supported by your model. Existing files without this field continu
 
 Profiles stay in the local DSH user directory. Background persona learning sends small conversation excerpts to the selected model and incurs additional usage. You can pause learning, forget preferences or restore a previous style.
 
-## What's new in 1.3
+## What's new in 1.3.1
 
-- Choose a reasoning effort for each role. Give code reviews more time to think and leave routine tasks on **Automatic**.
-- Manage roles and personas from **Plugins → dsh-evo-subagent** in DSH 0.3. Your existing 0.2.1 settings still work.
+- Manage roles and main-agent bindings in each directory of a DSH 0.4 workspace.
+- Chats in a workspace share its persona and preferences across directories when using workspace scope. Changing the main directory switches the workspace to that directory's profile.
 
 [Full changelog](CHANGELOG.md) · [Release notes](https://github.com/ZekaiShi/dsh-evo-subagent/releases)
 
